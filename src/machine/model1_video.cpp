@@ -1340,6 +1340,7 @@ void model1::push_object(uint32_t tex_adr, uint32_t poly_adr, uint32_t size, flo
 	else
 		poly_data = (float *)m_poly_rom;
 
+	const uint32_t poly_adr_in = poly_adr;
 	poly_adr &= 0x7fffff;
 	// (Random fighter's round-1 build: model1::random_fighter_build)
 	build_at bat;
@@ -1467,6 +1468,32 @@ void model1::push_object(uint32_t tex_adr, uint32_t poly_adr, uint32_t size, flo
 	if (true) {
 		M1_LOG(LOG_TGP, "XVIDEO:   draw object (%x, %x, %x)\n", tex_adr, poly_adr, size);
 	}
+
+	// Remix parts (VF_REMIX=file from tools/remix/remix_pack.py): a fighter's part drawn from the
+	// Virtua Fighter Remix mesh in place of the arcade's, under the game's own matrix. Keyed by the
+	// arcade polygon address; its own record count, so no size limit.
+	static const std::unordered_map<uint32_t, std::vector<uint32_t>> &remix = []() -> const std::unordered_map<uint32_t, std::vector<uint32_t>> & {
+		static std::unordered_map<uint32_t, std::vector<uint32_t>> m;
+		if (const char *fn = getenv("VF_REMIX")) if (FILE *f = fopen(fn, "rb")) {
+			char tag[4]; uint32_t n = 0;
+			if (fread(tag, 1, 4, f) == 4 && !memcmp(tag, "M1RX", 4) && fread(&n, 4, 1, f) == 1)
+				for (uint32_t i = 0; i < n; i++) {
+					uint32_t hd[2];
+					if (fread(hd, 4, 2, f) != 2 || hd[1] > (1u << 22)) break;
+					std::vector<uint32_t> w(hd[1]);
+					if (fread(w.data(), 4, hd[1], f) != hd[1]) break;
+					m[hd[0]] = std::move(w);
+				}
+			fclose(f);
+		}
+		return m;
+	}();
+	if (!remix.empty() && !(poly_adr_in & 0x800000))
+		if (const auto it = remix.find(poly_adr); it != remix.end()) {
+			poly_data = (float *)it->second.data();
+			poly_adr = 0;
+			size = 0xffffffff;
+		}
 
 	if (!size)
 		size = 0xffffffff;
